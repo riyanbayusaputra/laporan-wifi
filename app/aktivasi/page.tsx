@@ -3,6 +3,7 @@ import Header from "@/components/Header";
 import FilterBar from "@/components/FilterBar";
 import ActivationForm from "@/components/ActivationForm";
 import ActivationTable from "@/components/ActivationTable";
+import { rentangPeriode, periodeDefault } from "@/lib/periode";
 
 type Props = {
   searchParams: Promise<{ bulan?: string; tahun?: string; site?: string }>;
@@ -11,19 +12,22 @@ type Props = {
 export default async function AktivasiPage({ searchParams }: Props) {
   const params = await searchParams;
 
-  // Default: bulan dan tahun sekarang (WIB)
+  // Tanggal hari ini (WIB)
   const hariIni = new Date().toLocaleDateString("en-CA", {
     timeZone: "Asia/Jakarta",
   });
-  const bulan = Number(params.bulan) || Number(hariIni.slice(5, 7));
-  const tahun = Number(params.tahun) || Number(hariIni.slice(0, 4));
+
+  const def = periodeDefault(hariIni);
+  const bulan = Number(params.bulan) || def.bulan;
+  const tahun = Number(params.tahun) || def.tahun;
   const siteId = params.site || "";
 
-  // Rentang tanggal: tanggal 1 bulan ini sampai tanggal 1 bulan depan
-  const awal = `${tahun}-${String(bulan).padStart(2, "0")}-01`;
-  const bulanDepan = bulan === 12 ? 1 : bulan + 1;
-  const tahunDepan = bulan === 12 ? tahun + 1 : tahun;
-  const akhir = `${tahunDepan}-${String(bulanDepan).padStart(2, "0")}-01`;
+  // Rentang periode (tanggal 20 bulan lalu sampai 21 bulan ini)
+  const {
+    awal,
+    akhirEks: akhir,
+    label: labelPeriode,
+  } = rentangPeriode(tahun, bulan);
 
   const supabase = await createClient();
 
@@ -56,7 +60,7 @@ export default async function AktivasiPage({ searchParams }: Props) {
         <div>
           <h1 className="page-title">Aktivasi Pelanggan</h1>
           <p className="page-sub">
-            Input dan kelola data aktivasi pemasangan WiFi.
+            Periode {labelPeriode}. Input dan kelola data aktivasi.
           </p>
         </div>
 

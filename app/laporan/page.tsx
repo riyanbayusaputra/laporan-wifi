@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import Header from "@/components/Header";
 import ReportFilter from "@/components/ReportFilter";
 import ExportButtons from "@/components/ExportButtons";
+import { rentangPeriode, periodeDefault, geserBulan } from "@/lib/periode";
 
 type Props = {
   searchParams: Promise<{ bulan?: string; tahun?: string }>;
@@ -17,10 +18,6 @@ function formatTanggal(s: string) {
   return `${d}/${m}/${y}`;
 }
 
-function awalBulan(tahun: number, bulan: number) {
-  return `${tahun}-${String(bulan).padStart(2, "0")}-01`;
-}
-
 function Selisih({ sekarang, lalu }: { sekarang: number; lalu: number }) {
   const d = sekarang - lalu;
   if (d > 0) return <span className="badge badge-up">+{d}</span>;
@@ -31,22 +28,30 @@ function Selisih({ sekarang, lalu }: { sekarang: number; lalu: number }) {
 export default async function LaporanPage({ searchParams }: Props) {
   const params = await searchParams;
 
+  // Tanggal hari ini (WIB)
   const hariIni = new Date().toLocaleDateString("en-CA", {
     timeZone: "Asia/Jakarta",
   });
-  const bulan = Number(params.bulan) || Number(hariIni.slice(5, 7));
-  const tahun = Number(params.tahun) || Number(hariIni.slice(0, 4));
 
-  // Rentang bulan ini
-  const awal = awalBulan(tahun, bulan);
-  const bulanDepan = bulan === 12 ? 1 : bulan + 1;
-  const tahunDepan = bulan === 12 ? tahun + 1 : tahun;
-  const akhir = awalBulan(tahunDepan, bulanDepan);
+  const def = periodeDefault(hariIni);
+  const bulan = Number(params.bulan) || def.bulan;
+  const tahun = Number(params.tahun) || def.tahun;
 
-  // Rentang bulan lalu
-  const bulanLalu = bulan === 1 ? 12 : bulan - 1;
-  const tahunLalu = bulan === 1 ? tahun - 1 : tahun;
-  const awalLalu = awalBulan(tahunLalu, bulanLalu);
+  // Periode ini
+  const {
+    awal,
+    akhirEks: akhir,
+    label: labelPeriode,
+  } = rentangPeriode(tahun, bulan);
+
+  // Periode sebelumnya
+  const lalu = geserBulan(tahun, bulan, -1);
+  const bulanLalu = lalu.bulan;
+  const tahunLalu = lalu.tahun;
+  const { awal: awalLalu, akhirEks: akhirLalu } = rentangPeriode(
+    tahunLalu,
+    bulanLalu
+  );
 
   const supabase = await createClient();
 
@@ -70,7 +75,7 @@ export default async function LaporanPage({ searchParams }: Props) {
     .select("site_id")
     .is("deleted_at", null)
     .gte("activation_date", awalLalu)
-    .lt("activation_date", awal)
+    .lt("activation_date", akhirLalu)
     .limit(5000);
 
   const dataBulanIni = rows ?? [];
@@ -86,7 +91,7 @@ export default async function LaporanPage({ searchParams }: Props) {
     totalLalu[r.site_id] = (totalLalu[r.site_id] ?? 0) + 1;
   }
 
-  // Site aktif, plus site nonaktif yang masih punya data bulan ini
+  // Site aktif, plus site nonaktif yang masih punya data periode ini
   const daftarSite = (sites ?? []).filter(
     (s) => s.is_active || (totalIni[s.id] ?? 0) > 0
   );
@@ -120,7 +125,7 @@ export default async function LaporanPage({ searchParams }: Props) {
     nama: r.customer_name,
     tanggal: formatTanggal(r.activation_date),
   }));
-  const judulLaporan = `Laporan Aktivasi ${NAMA_BULAN[bulan - 1]} ${tahun}`;
+  const judulLaporan = `Laporan Aktivasi ${NAMA_BULAN[bulan - 1]} ${tahun} (${labelPeriode})`;
   const namaFile = `laporan-aktivasi-${tahun}-${String(bulan).padStart(2, "0")}`;
 
   const selisihTotal = totalSemua - totalSemuaLalu;
@@ -133,9 +138,12 @@ export default async function LaporanPage({ searchParams }: Props) {
         {/* Judul + filter */}
         <div className="row-between">
           <div>
-            <h1 className="page-title">{judulLaporan}</h1>
+            <h1 className="page-title">
+              Laporan Aktivasi {NAMA_BULAN[bulan - 1]} {tahun}
+            </h1>
             <p className="page-sub">
-              Rekap total aktivasi per site dan daftar pelanggan.
+              Periode {labelPeriode}. Rekap total aktivasi per site dan daftar
+              pelanggan.
             </p>
           </div>
           <div className="row no-print">
@@ -158,21 +166,23 @@ export default async function LaporanPage({ searchParams }: Props) {
         {/* Kartu ringkasan */}
         <section className="grid-3">
           <div className="card">
-            <p className="stat-label">Total aktivasi bulan ini</p>
+            <p className="stat-label">Total aktivasi periode ini</p>
             <p className="stat-value primary">{totalSemua}</p>
           </div>
           <div className="card">
-            <p className="stat-label">Dibanding {NAMA_BULAN[bulanLalu - 1]}</p>
+            <p className="stat-label">
+              Dibanding periode {NAMA_BULAN[bulanLalu - 1]}
+            </p>
             <div className="stat-inline">
               <p className="stat-value">{totalSemuaLalu}</p>
               <Selisih sekarang={totalSemua} lalu={totalSemuaLalu} />
             </div>
             <p className="stat-note">
               {selisihTotal === 0
-                ? "Sama dengan bulan lalu"
+                ? "Sama dengan periode lalu"
                 : selisihTotal > 0
-                ? "Naik dari bulan lalu"
-                : "Turun dari bulan lalu"}
+                ? "Naik dari periode lalu"
+                : "Turun dari periode lalu"}
             </p>
           </div>
           <div className="card">
@@ -211,7 +221,10 @@ export default async function LaporanPage({ searchParams }: Props) {
                             />
                           </div>
                         </td>
-                        <td className="right" style={{ fontWeight: 700, fontSize: 15 }}>
+                        <td
+                          className="right"
+                          style={{ fontWeight: 700, fontSize: 15 }}
+                        >
                           {n}
                         </td>
                         <td className="right muted">{totalLalu[s.id] ?? 0}</td>
@@ -226,7 +239,10 @@ export default async function LaporanPage({ searchParams }: Props) {
                   <tr>
                     <td>Total Keseluruhan</td>
                     <td />
-                    <td className="right" style={{ color: "var(--primary)", fontSize: 15 }}>
+                    <td
+                      className="right"
+                      style={{ color: "var(--primary)", fontSize: 15 }}
+                    >
                       {totalSemua}
                     </td>
                     <td className="right">{totalSemuaLalu}</td>
@@ -267,7 +283,7 @@ export default async function LaporanPage({ searchParams }: Props) {
                       {barisSite.length === 0 && (
                         <tr>
                           <td colSpan={3} className="empty">
-                            Belum ada aktivasi bulan ini.
+                            Belum ada aktivasi di periode ini.
                           </td>
                         </tr>
                       )}
@@ -283,7 +299,7 @@ export default async function LaporanPage({ searchParams }: Props) {
                     </tbody>
                     <tfoot>
                       <tr>
-                        <td colSpan={2}>Total {s.name} bulan ini</td>
+                        <td colSpan={2}>Total {s.name} periode ini</td>
                         <td>{barisSite.length}</td>
                       </tr>
                     </tfoot>
